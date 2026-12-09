@@ -2,24 +2,9 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DEFAULT_QUESTIONS } from "@/lib/questions";
+import { crownRanking, type RoomState } from "@/lib/types";
 
-type Player = { id: string; name: string };
-type Result = { id: string; name: string; votes: number };
-type State = {
-  code: string;
-  phase: "lobby" | "voting" | "results" | "end";
-  current: number;
-  total: number;
-  hostId: string;
-  players: Player[];
-  inRoom: boolean;
-  question?: string;
-  votedCount?: number;
-  votedIds?: string[];
-  myVote?: string | null;
-  results?: Result[] | null;
-  summary?: { question: string; winners: string[]; votes: number }[];
-};
+type State = RoomState;
 type Session = { code: string; playerId: string; token: string; hostKey?: string; name: string };
 
 const storageKey = (code: string) => `qmp:${code}`;
@@ -140,7 +125,7 @@ function Start({ initialCode, onEnter }: { initialCode: string; onEnter: (s: Ses
           <label className="flex flex-col gap-1.5">
             <span className="label">Código de la sala</span>
             <input
-              className="input text-center text-3xl tracking-[0.4em] uppercase font-black"
+              className="input text-center text-3xl tracking-[0.4em] pl-[0.4em] uppercase font-black"
               value={code}
               onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, "").slice(0, 4))}
               placeholder="ABCD"
@@ -268,6 +253,8 @@ function Game({ session, onLeave }: { session: Session; onLeave: () => void }) {
           </span>
         )}
       </div>
+
+      {isHost && <TvButton code={state.code} />}
 
       {error && <p className="text-rose-200 bg-rose-500/20 rounded-xl px-3 py-2 text-sm">{error}</p>}
 
@@ -451,9 +438,7 @@ function Results({ state, isHost, busy, host }: { state: State; isHost: boolean;
 
 function End({ state, isHost, busy, host }: { state: State; isHost: boolean; busy: boolean; host: HostFn }) {
   const summary = (state.summary ?? []).filter((s) => s.winners.length);
-  const crowns: Record<string, number> = {};
-  for (const s of summary) for (const w of s.winners) crowns[w] = (crowns[w] ?? 0) + 1;
-  const ranking = Object.entries(crowns).sort((a, b) => b[1] - a[1]);
+  const ranking = crownRanking(summary);
 
   return (
     <div className="card">
@@ -462,10 +447,10 @@ function End({ state, isHost, busy, host }: { state: State; isHost: boolean; bus
         <div className="mb-6">
           <p className="label mb-2">Coronas 👑</p>
           <ul className="flex flex-col gap-1">
-            {ranking.map(([name, n], i) => (
+            {ranking.map(([name, n]) => (
               <li key={name} className="flex justify-between bg-white/5 rounded-xl px-4 py-2 font-bold">
                 <span>
-                  {i === 0 ? "🏆 " : ""}
+                  {n === ranking[0][1] ? "🏆 " : ""}
                   {name}
                 </span>
                 <span>{"👑".repeat(Math.min(n, 10))}{n > 10 ? ` ×${n}` : ""}</span>
@@ -489,6 +474,154 @@ function End({ state, isHost, busy, host }: { state: State; isHost: boolean; bus
           Jugar otra vez
         </button>
       )}
+    </div>
+  );
+}
+
+/* ---------------- Transmitir a la TV ---------------- */
+
+type PresentationConnection = { terminate: () => void; addEventListener: (t: string, fn: () => void) => void };
+type PresentationRequestCtor = new (urls: string[]) => { start: () => Promise<PresentationConnection> };
+
+// Se guarda fuera del componente para que la transmisión siga aunque se cierre el panel
+let castConnection: PresentationConnection | null = null;
+
+function TvButton({ code }: { code: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button className="btn-secondary w-full" onClick={() => setOpen(true)}>
+        📺 Ver en la TV
+      </button>
+      {open && <TvPanel code={code} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function TvPanel({ code, onClose }: { code: string; onClose: () => void }) {
+  const host = window.location.host;
+  const tvUrl = `${window.location.origin}/tv/${code}`;
+  const Presentation = (window as unknown as { PresentationRequest?: PresentationRequestCtor }).PresentationRequest;
+  const [casting, setCasting] = useState(!!castConnection);
+  const [castError, setCastError] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  const cast = async () => {
+    if (!Presentation) return;
+    setCastError("");
+    try {
+      const conn = await new Presentation([tvUrl]).start();
+      castConnection = conn;
+      setCasting(true);
+      const ended = () => {
+        if (castConnection === conn) castConnection = null;
+        setCasting(false);
+      };
+      conn.addEventListener("terminate", ended);
+      conn.addEventListener("close", ended);
+    } catch (err) {
+      const name = (err as Error).name;
+      if (name === "NotAllowedError" || name === "AbortError") return; // el usuario cerró el diálogo
+      setCastError(
+        name === "NotFoundError"
+          ? "No encontramos ninguna tele para transmitir. Revisa que esté en la misma red Wi-Fi o usa otra opción de abajo."
+          : "No se pudo transmitir desde aquí. Usa otra opción de abajo.",
+      );
+    }
+  };
+
+  const stop = () => {
+    castConnection?.terminate();
+    castConnection = null;
+    setCasting(false);
+  };
+
+  const copy = async () => {
+    await navigator.clipboard.writeText(tvUrl);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-end sm:items-center justify-center p-3"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Ver en la TV"
+    >
+      <div
+        className="card bg-violet-950/95 w-full max-w-lg max-h-[90dvh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between mb-4">
+          <h2 className="text-2xl font-black">📺 Ver en la TV</h2>
+          <button className="text-white/60 hover:text-white text-2xl leading-none" onClick={onClose} aria-label="Cerrar">
+            ×
+          </button>
+        </div>
+        <p className="text-white/80 text-sm mb-4">
+          La TV muestra el código con un QR para unirse, la pregunta, quién ya votó y los resultados. Los votos se siguen
+          haciendo desde cada celular.
+        </p>
+
+        <div className="flex flex-col gap-2">
+          {Presentation &&
+            (casting ? (
+              <button className="btn-primary" onClick={stop}>
+                Dejar de transmitir
+              </button>
+            ) : (
+              <button className="btn-primary" onClick={cast}>
+                📡 Transmitir a Chromecast
+              </button>
+            ))}
+          {castError && <p className="text-rose-200 bg-rose-500/20 rounded-xl px-3 py-2 text-sm">{castError}</p>}
+          <div className="grid grid-cols-2 gap-2">
+            <a className="btn-secondary text-center" href={tvUrl} target="_blank" rel="noreferrer">
+              Abrir pantalla
+            </a>
+            <button className="btn-secondary" onClick={copy}>
+              {copied ? "¡Copiado!" : "Copiar link"}
+            </button>
+          </div>
+        </div>
+
+        <p className="label mt-6 mb-2">¿Cómo ponerlo en tu tele?</p>
+        <ul className="flex flex-col gap-3 text-sm text-white/85">
+          <li>
+            <b className="text-white">Tele con navegador</b> (Samsung, LG, Fire TV…): abre el navegador de la tele, entra a{" "}
+            <b className="text-amber-300 break-words">{host}/tv</b> y escribe el código{" "}
+            <b className="text-amber-300 tracking-widest">{code}</b>.
+          </li>
+          <li>
+            <b className="text-white">Chromecast / Google TV desde la compu:</b> abre la pantalla de TV en Chrome → menú ⋮ →{" "}
+            <b>Transmitir…</b> → elige tu tele.
+          </li>
+          <li>
+            <b className="text-white">Android → Chromecast, Roku o Smart TV:</b> abre la pantalla de TV y en los ajustes
+            rápidos usa <b>Transmitir pantalla</b>, <b>Smart View</b> o <b>Duplicar pantalla</b>.
+          </li>
+          <li>
+            <b className="text-white">iPhone o Mac → Apple TV, Roku o tele con AirPlay:</b> abre la pantalla de TV y en el
+            Centro de control toca <b>Duplicar pantalla</b>.
+          </li>
+          <li>
+            <b className="text-white">Cable HDMI:</b> conecta una laptop a la tele y abre la pantalla de TV en pantalla
+            completa.
+          </li>
+        </ul>
+        <p className="mt-4 text-xs text-amber-200/90 bg-amber-300/10 rounded-xl px-3 py-2">
+          💡 Si duplicas la pantalla de tu celular, todos verán por quién votas. Mejor pon la pantalla de TV en otro
+          aparato (laptop, tablet o un celular viejo) y usa tu celular para votar.
+        </p>
+      </div>
     </div>
   );
 }
