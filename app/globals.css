@@ -1,0 +1,51 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+}
+
+body {
+  color: white;
+  background: radial-gradient(circle at 20% 0%, #7c3aed 0%, transparent 50%),
+    radial-gradient(circle at 100% 100%, #db2777 0%, transparent 45%), #2e1065;
+  background-attachment: fixed;
+}
+
+@layer components {
+  .card {
+    @apply rounded-3xl bg-white/10 backdrop-blur-md border border-white/15 p-6 shadow-2xl shadow-black/30;
+  }
+  .label {
+    @apply text-xs font-bold uppercase tracking-wider text-white/60;
+  }
+  .input {
+    @apply w-full rounded-2xl bg-black/25 border border-white/15 px-4 py-3 text-white placeholder:text-white/30 outline-none focus:border-amber-300 focus:ring-2 focus:ring-amber-300/30;
+  }
+  .btn-primary {
+    @apply rounded-2xl bg-amber-300 text-violet-950 font-black text-lg py-3.5 px-6 transition hover:bg-amber-200 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none;
+  }
+  .btn-secondary {
+    @apply rounded-2xl bg-white/15 font-bold py-2.5 px-5 transition hover:bg-white/25 active:scale-[0.98] disabled:opacity-50;
+  }
+  .chip {
+    @apply inline-flex items-center rounded-full bg-white/15 px-3 py-1.5 font-semibold;
+  }
+}
+
+.pop {
+  animation: pop 400ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+@keyframes pop {
+  from { transform: scale(0.6); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+.grow-bar {
+  animation: grow 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes grow {
+  from { width: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pop, .grow-bar { animation: none; }
+}
